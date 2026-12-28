@@ -10,7 +10,7 @@ inputs:
     required: false
     default: auto
   suite:
-    description: Optional Python test suite directory, relative to the source
+    description: Optional Go test module, relative to the source
     required: false
     default: ''
   emulator:
@@ -49,12 +49,6 @@ runs:
         version: v2.5.0
         checksum: 065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e
         cache: 'false'
-
-    - name: Set up Python
-      if: ${{ inputs.suite != '' }}
-      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-      with:
-        python-version: '3.12'
 
     - name: Build CLI
       shell: bash

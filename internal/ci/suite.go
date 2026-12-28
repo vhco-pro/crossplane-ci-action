@@ -69,11 +69,6 @@ func findRequests(source string) ([]request, error) {
 }
 
 func (p *pipeline) renderExamples(ctx context.Context, requests []request, objects []object, outputDir, schemas string) error {
-	if ok, err := isFile(filepath.Join(p.source, "tests", "ci.py")); err != nil {
-		return err
-	} else if ok {
-		p.logf("tests/ci.py found but not run; set SUITE to enable it")
-	}
 	if len(requests) == 0 {
 		return nil
 	}
@@ -185,26 +180,21 @@ func selectComposition(r object, compositions []object) (object, error) {
 
 // runSuite runs the chart's assertions with a minimal environment.
 func (p *pipeline) runSuite(ctx context.Context, requests []request, objects []object) error {
-	script := filepath.Join(p.suite, "ci.py")
-	var args []string
-	schemas := filepath.Join(p.work, "schemas")
-	switch p.Emulator {
-	case "":
-	case "floci":
-		script = filepath.Join(p.suite, "verify.py")
-		args = []string{"--schemas", schemas, "--docs", p.docs}
-	default:
-		script = filepath.Join(p.suite, "emulator.py")
-	}
-	if ok, err := isFile(script); err != nil {
+	module := filepath.Join(p.suite, "go.mod")
+	if ok, err := isFile(module); err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("SUITE has no %s: %s", filepath.Base(script), p.suite)
+		return fmt.Errorf("SUITE requires go.mod: %s", p.suite)
 	}
 	env := []string{
 		"CROSSPLANE_BINARY=" + p.Engine,
+		"CROSSPLANE_CLI=" + p.Crossplane,
+		"CROSSPLANE_CI_SOURCE=" + p.source,
 		"CROSSPLANE_CI_DOCS=" + p.docs,
-		"PYTHONDONTWRITEBYTECODE=1",
+		"CROSSPLANE_CI_INSTALL=" + p.rendered,
+		"GOENV=off",
+		"GOWORK=off",
+		"GOTOOLCHAIN=local",
 		"TMPDIR=" + p.work,
 	}
 	for _, key := range suiteEnv {
@@ -213,6 +203,7 @@ func (p *pipeline) runSuite(ctx context.Context, requests []request, objects []o
 		}
 	}
 
+	schemas := filepath.Join(p.work, "schemas")
 	lock := filepath.Join(p.suite, "provider.lock.yaml")
 	if ok, err := isFile(lock); err != nil {
 		return err
@@ -225,49 +216,20 @@ func (p *pipeline) runSuite(ctx context.Context, requests []request, objects []o
 		return fmt.Errorf("%s requires provider.lock.yaml", p.Emulator)
 	}
 
-	python := func(name, dir string, args ...string) error {
-		cmd := p.command(ctx, name, args...)
-		cmd.Dir, cmd.Env = dir, env
+	test := func(extraEnv ...string) error {
+		cmd := p.command(ctx, "go", "test", "-mod=readonly", "-count=1", "-timeout=10m", "-v", "./...")
+		cmd.Dir, cmd.Env = p.suite, append(env, extraEnv...)
 		return p.start(cmd)
 	}
-	interpreter := "python3"
-	requirements := filepath.Join(p.suite, "requirements.txt")
-	if ok, err := isFile(requirements); err != nil {
-		return err
-	} else if ok {
-		venv := filepath.Join(p.work, "venv")
-		if err := python(interpreter, p.work, "-m", "venv", venv); err != nil {
-			return err
-		}
-		interpreter = filepath.Join(venv, "bin", "python")
-		if err := python(interpreter, p.suite, "-m", "pip", "install",
-			"--disable-pip-version-check", "--no-input", "-r", requirements); err != nil {
-			return err
-		}
-	}
-	if p.Emulator != "" && p.Emulator != "floci" {
-		return p.runCloudEmulator(ctx, requests, objects, schemas, func(outputDir, endpoint string) error {
-			return python(interpreter, p.source, script, "--rendered", outputDir, "--endpoint", endpoint)
-		})
-	}
-	if err := python(interpreter, p.source, append([]string{script}, args...)...); err != nil {
-		return err
-	}
 	if p.Emulator == "" {
-		return nil
+		return test()
 	}
-	test := filepath.Join(p.suite, "sqs_emulator.py")
-	if ok, err := isFile(test); err != nil {
-		return err
-	} else if !ok {
-		return errors.New("floci requires sqs_emulator.py")
-	}
-	return withFloci(ctx, flociProfiles[p.Emulator], func(endpoint string) error {
-		return python(interpreter, p.source, test, "--schemas", schemas, "--endpoint", endpoint)
+	return p.runEmulatorSuite(ctx, requests, objects, schemas, func(outputDir, endpoint string) error {
+		return test("CROSSPLANE_CI_EXAMPLES="+outputDir, "CROSSPLANE_CI_EMULATOR_URL="+endpoint)
 	})
 }
 
-func (p *pipeline) runCloudEmulator(ctx context.Context, requests []request, objects []object, schemaDir string, test func(string, string) error) error {
+func (p *pipeline) runEmulatorSuite(ctx context.Context, requests []request, objects []object, schemaDir string, test func(string, string) error) error {
 	outputDir := filepath.Join(p.work, "examples")
 	if err := os.Mkdir(outputDir, 0o755); err != nil {
 		return err

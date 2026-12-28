@@ -11,11 +11,12 @@ Validate a Helm chart, a Kustomize overlay or a directory of Crossplane YAML wit
 ## Inputs
 
 - `source` selects a directory relative to the checkout. The default `input-kind` is `auto`. Set it to `helm`, `kustomize` or `manifests` to choose explicitly.
-- `suite` selects a test directory relative to the source. A custom suite uses `ci.py`, with optional `requirements.txt` and `provider.lock.yaml`.
-- `emulator: floci` runs the SQS scenario with `verify.py`, `sqs_emulator.py` and a provider schema lock. The action starts and removes its own loopback container.
-- `emulator: floci-az`, `floci-gcp` or `floci-oci` runs the suite's `emulator.py` against the pinned Azure, Google Cloud or Oracle Cloud emulator. The suite needs a `provider.lock.yaml` and at least one `examples/<name>/request.yaml`.
+- `suite` selects a Go module relative to the source. CI runs `go test` in that directory with a read-only module graph.
+- `emulator` selects `floci` for AWS, `floci-az` for Azure, `floci-gcp` for Google Cloud or `floci-oci` for Oracle Cloud. An emulator suite needs a `provider.lock.yaml` and at least one `examples/<name>/request.yaml`.
 
-For those three profiles, the Crossplane CLI renders each example and validates its managed resources against the locked provider schemas. The action calls `emulator.py --rendered <directory> --endpoint <url>` with one JSON array of managed resources per example. The suite uses those resources to exercise the loopback API. CI starts and removes the emulator container. The API test does not run provider controllers or connect to a cloud account.
+For every emulator profile, the Crossplane CLI renders each example and validates its managed resources against the locked provider schemas. CI starts and removes the loopback container. Go tests read the endpoint from `CROSSPLANE_CI_EMULATOR_URL` and find an array of managed resources per example in `CROSSPLANE_CI_EXAMPLES/<name>.json`. This exercises service APIs without a cloud account.
+
+Suites can also read `CROSSPLANE_CI_SOURCE`, `CROSSPLANE_CI_INSTALL`, `CROSSPLANE_CI_DOCS`, `CROSSPLANE_CLI` and `CROSSPLANE_BINARY`. When a lock is present, `CROSSPLANE_CI_SCHEMAS` points to the verified CRDs.
 
 ## Checks and outputs
 

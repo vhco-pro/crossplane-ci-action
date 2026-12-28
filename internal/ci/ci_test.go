@@ -86,7 +86,7 @@ func newHarness(t *testing.T, files map[string]string) *harness {
 	h.stub("trivy", "")
 	h.stub("crossplane", `if [ "$1" = composition ]; then echo 'kind: Rendered'; else cat; fi`)
 	h.stub("crossplane-docs", `while [ "$1" != --output ]; do shift; done; echo docs > "$2"`)
-	h.stub("python3", `env > '`+root+`/env'`)
+	h.stub("go", `env > '`+root+`/env'`)
 	t.Setenv("PATH", h.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	h.cfg = Config{
@@ -232,7 +232,7 @@ func TestRunHelmWithSuite(t *testing.T) {
 	h := newHarness(t, map[string]string{
 		"api/Chart.yaml":                 "name: api\n",
 		"api/examples/demo/request.yaml": requestYAML,
-		"api/suite/ci.py":                "",
+		"api/suite/go.mod":               "module example.org/suite\n",
 	})
 	writeTree(t, h.root, map[string]string{"rendered.yaml": apiYAML + "---\n" + functionYAML})
 	h.cfg.Suite = "suite"
@@ -245,7 +245,7 @@ func TestRunHelmWithSuite(t *testing.T) {
 	if log[0] != "helm lint api --strict" || !strings.HasPrefix(log[1], "helm template api api") {
 		t.Errorf("unexpected helm commands %q", log[:2])
 	}
-	if last := log[len(log)-1]; last != "python3 api/suite/ci.py" {
+	if last := log[len(log)-1]; last != "go test -mod=readonly -count=1 -timeout=10m -v ./..." {
 		t.Errorf("last command = %q", last)
 	}
 	for _, line := range log {
@@ -257,6 +257,8 @@ func TestRunHelmWithSuite(t *testing.T) {
 	for _, want := range []string{
 		"CROSSPLANE_CI_DOCS=" + h.outputs()["docs"] + "\n",
 		"CROSSPLANE_BINARY=\n",
+		"CROSSPLANE_CI_SOURCE=" + filepath.Join(h.workspace, "api") + "\n",
+		"GOWORK=off\n",
 	} {
 		if !strings.Contains(env, want) {
 			t.Errorf("suite environment lacks %q", want)
@@ -275,7 +277,7 @@ func TestCloudEmulatorRequiresLockedProviderSchemas(t *testing.T) {
 			h := newHarness(t, map[string]string{
 				"api/api.yaml":                   apiYAML + "---\n" + functionYAML,
 				"api/examples/demo/request.yaml": requestYAML,
-				"api/tests/emulator.py":          "",
+				"api/tests/go.mod":               "module example.org/suite\n",
 			})
 			h.cfg.Suite, h.cfg.Emulator = "tests", profile
 			wantError(t, Run(t.Context(), h.cfg), "requires provider.lock.yaml")
