@@ -269,6 +269,21 @@ func TestRunHelmWithSuite(t *testing.T) {
 	}
 }
 
+func TestCloudEmulatorRequiresLockedProviderSchemas(t *testing.T) {
+	for _, profile := range []string{"floci-az", "floci-gcp", "floci-oci"} {
+		t.Run(profile, func(t *testing.T) {
+			h := newHarness(t, map[string]string{
+				"api/api.yaml":                   apiYAML + "---\n" + functionYAML,
+				"api/examples/demo/request.yaml": requestYAML,
+				"api/tests/emulator.py":          "",
+			})
+			h.cfg.Suite, h.cfg.Emulator = "tests", profile
+			wantError(t, Run(t.Context(), h.cfg), "requires provider.lock.yaml")
+			h.assertNothingPublished()
+		})
+	}
+}
+
 func TestRunKustomizeWithoutFunctions(t *testing.T) {
 	h := newHarness(t, map[string]string{
 		"api/kustomization.yaml":         "resources: [api.yaml]\n",

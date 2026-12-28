@@ -13,6 +13,9 @@ Validate a Helm chart, a Kustomize overlay or a directory of Crossplane YAML wit
 - `source` selects a directory relative to the checkout. The default `input-kind` is `auto`. Set it to `helm`, `kustomize` or `manifests` to choose explicitly.
 - `suite` selects a test directory relative to the source. A custom suite uses `ci.py`, with optional `requirements.txt` and `provider.lock.yaml`.
 - `emulator: floci` runs the SQS scenario with `verify.py`, `sqs_emulator.py` and a provider schema lock. The action starts and removes its own loopback container.
+- `emulator: floci-az`, `floci-gcp` or `floci-oci` runs the suite's `emulator.py` against the pinned Azure, Google Cloud or Oracle Cloud emulator. The suite needs a `provider.lock.yaml` and at least one `examples/<name>/request.yaml`.
+
+For those three profiles, the Crossplane CLI renders each example and validates its managed resources against the locked provider schemas. The action calls `emulator.py --rendered <directory> --endpoint <url>` with one JSON array of managed resources per example. The suite uses those resources to exercise the loopback API. CI starts and removes the emulator container. The API test does not run provider controllers or connect to a cloud account.
 
 ## Checks and outputs
 

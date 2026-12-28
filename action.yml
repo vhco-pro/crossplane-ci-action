@@ -14,7 +14,7 @@ inputs:
     required: false
     default: ''
   emulator:
-    description: Optional emulator for a chart suite. Use floci for SQS.
+    description: Optional suite emulator profile (floci, floci-az, floci-gcp or floci-oci)
     required: false
     default: ''
 

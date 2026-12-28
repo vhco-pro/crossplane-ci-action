@@ -114,9 +114,9 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		return err
 	}
 	if p.suite != "" {
-		err = p.runSuite(ctx)
+		err = p.runSuite(ctx, requests, objects)
 	} else {
-		err = p.renderExamples(ctx, requests, objects)
+		err = p.renderExamples(ctx, requests, objects, "", "")
 	}
 	if err != nil {
 		return err
@@ -152,8 +152,10 @@ func (p *pipeline) resolve() error {
 	if p.source, err = safeDir(p.Workspace, p.Source); err != nil {
 		return fmt.Errorf("SOURCE: %w", err)
 	}
-	if p.Emulator != "" && (p.Emulator != "floci" || p.Suite == "") {
-		return errors.New("EMULATOR must be empty or floci with a suite")
+	if p.Emulator != "" {
+		if _, ok := flociProfiles[p.Emulator]; !ok || p.Suite == "" {
+			return errors.New("EMULATOR must be empty or one of floci, floci-az, floci-gcp and floci-oci with a suite")
+		}
 	}
 	if p.Suite != "" {
 		if p.suite, err = safeDir(p.source, p.Suite); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -67,7 +68,7 @@ func findRequests(source string) ([]request, error) {
 	return requests, nil
 }
 
-func (p *pipeline) renderExamples(ctx context.Context, requests []request, objects []object) error {
+func (p *pipeline) renderExamples(ctx context.Context, requests []request, objects []object, outputDir, schemas string) error {
 	if ok, err := isFile(filepath.Join(p.source, "tests", "ci.py")); err != nil {
 		return err
 	} else if ok {
@@ -112,11 +113,46 @@ func (p *pipeline) renderExamples(ctx context.Context, requests []request, objec
 		if err != nil {
 			return fmt.Errorf("%s: %w", r.path, err)
 		}
+		if outputDir != "" {
+			if err := p.writeExample(ctx, r, out, outputDir, schemas); err != nil {
+				return fmt.Errorf("%s: %w", r.path, err)
+			}
+		}
 		if _, err := p.Stdout.Write(out); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (p *pipeline) writeExample(ctx context.Context, r request, out []byte, outputDir, schemas string) error {
+	objects, err := parse(r.path, out)
+	if err != nil {
+		return err
+	}
+	resources := slices.DeleteFunc(objects, func(o object) bool {
+		return o.group() == r.group() && o.kind() == r.kind()
+	})
+	if len(resources) == 0 {
+		return errors.New("render produced no managed resources")
+	}
+	name := filepath.Base(filepath.Dir(r.path))
+	file := filepath.Join(outputDir, name+".yaml")
+	if err := writeObjects(file, resources...); err != nil {
+		return err
+	}
+	if err := p.validateResources(ctx, schemas, file); err != nil {
+		return err
+	}
+	data := make([]map[string]any, 0, len(resources))
+	for _, resource := range resources {
+		data = append(data, resource.data)
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(outputDir, name+".json"), encoded, 0o644)
 }
 
 func isClaim(r object, xrds []object) bool {
@@ -148,13 +184,17 @@ func selectComposition(r object, compositions []object) (object, error) {
 }
 
 // runSuite runs the chart's assertions with a minimal environment.
-func (p *pipeline) runSuite(ctx context.Context) error {
+func (p *pipeline) runSuite(ctx context.Context, requests []request, objects []object) error {
 	script := filepath.Join(p.suite, "ci.py")
 	var args []string
 	schemas := filepath.Join(p.work, "schemas")
-	if p.Emulator == "floci" {
+	switch p.Emulator {
+	case "":
+	case "floci":
 		script = filepath.Join(p.suite, "verify.py")
 		args = []string{"--schemas", schemas, "--docs", p.docs}
+	default:
+		script = filepath.Join(p.suite, "emulator.py")
 	}
 	if ok, err := isFile(script); err != nil {
 		return err
@@ -181,8 +221,8 @@ func (p *pipeline) runSuite(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", lock, err)
 		}
 		env = append(env, "CROSSPLANE_CI_SCHEMAS="+schemas)
-	} else if p.Emulator == "floci" {
-		return errors.New("floci requires provider.lock.yaml")
+	} else if p.Emulator != "" {
+		return fmt.Errorf("%s requires provider.lock.yaml", p.Emulator)
 	}
 
 	python := func(name, dir string, args ...string) error {
@@ -205,6 +245,11 @@ func (p *pipeline) runSuite(ctx context.Context) error {
 			return err
 		}
 	}
+	if p.Emulator != "" && p.Emulator != "floci" {
+		return p.runCloudEmulator(ctx, requests, objects, schemas, func(outputDir, endpoint string) error {
+			return python(interpreter, p.source, script, "--rendered", outputDir, "--endpoint", endpoint)
+		})
+	}
 	if err := python(interpreter, p.source, append([]string{script}, args...)...); err != nil {
 		return err
 	}
@@ -217,8 +262,32 @@ func (p *pipeline) runSuite(ctx context.Context) error {
 	} else if !ok {
 		return errors.New("floci requires sqs_emulator.py")
 	}
-	return withFloci(ctx, func(endpoint string) error {
+	return withFloci(ctx, flociProfiles[p.Emulator], func(endpoint string) error {
 		return python(interpreter, p.source, test, "--schemas", schemas, "--endpoint", endpoint)
+	})
+}
+
+func (p *pipeline) runCloudEmulator(ctx context.Context, requests []request, objects []object, schemaDir string, test func(string, string) error) error {
+	outputDir := filepath.Join(p.work, "examples")
+	if err := os.Mkdir(outputDir, 0o755); err != nil {
+		return err
+	}
+	schemas, err := filepath.Glob(filepath.Join(schemaDir, "*.yaml"))
+	if err != nil {
+		return err
+	}
+	if err := p.renderExamples(ctx, requests, objects, outputDir, strings.Join(schemas, ",")); err != nil {
+		return err
+	}
+	rendered, err := filepath.Glob(filepath.Join(outputDir, "*.json"))
+	if err != nil {
+		return err
+	}
+	if len(rendered) == 0 {
+		return errors.New("an emulator suite requires a rendered example request")
+	}
+	return withFloci(ctx, flociProfiles[p.Emulator], func(endpoint string) error {
+		return test(outputDir, endpoint)
 	})
 }
 

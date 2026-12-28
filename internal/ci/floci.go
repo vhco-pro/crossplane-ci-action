@@ -15,28 +15,39 @@ import (
 )
 
 const (
-	flociImage    = "floci/floci@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687"
 	flociAttempts = 60
 	flociInterval = 500 * time.Millisecond
 )
 
+type flociProfile struct {
+	image string
+	port  string
+}
+
+var flociProfiles = map[string]flociProfile{
+	"floci":     {"docker.io/floci/floci@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687", "4566"},
+	"floci-az":  {"docker.io/floci/floci-az@sha256:8e1a114d6c322691e48880dfb8f52b42b62808d86366b962621f948b0aa637f3", "4577"},  // 0.20.0
+	"floci-gcp": {"docker.io/floci/floci-gcp@sha256:0c739d6decbd18119713e3945c313a1b5bb409ff8aa872a5c11162912e63a921", "4588"}, // 0.16.0
+	"floci-oci": {"docker.io/floci/floci-oci@sha256:b5b27a712c5fdf153d19fb09bad98919939f834371afb45d0e90d751881ebf6f", "4599"}, // 0.9.1
+}
+
 // withFloci runs test against a disposable Floci container on the existing
 // Docker daemon. The container is removed when test returns or ctx is cancelled.
-func withFloci(ctx context.Context, test func(endpoint string) error) (err error) {
+func withFloci(ctx context.Context, profile flociProfile, test func(endpoint string) error) (err error) {
 	// A unique name identifies the container even if docker run is interrupted
 	// before it reports an ID.
 	name := "floci-ci-" + rand.Text()
 	remove := sync.OnceValue(func() error { return removeFloci(ctx, name) })
 	defer func() { err = errors.Join(err, remove()) }()
 
-	if _, err := docker(ctx, "run", "-d", "--name", name, "-p", "127.0.0.1::4566", flociImage); err != nil {
+	if _, err := docker(ctx, "run", "-d", "--name", name, "-p", "127.0.0.1::"+profile.port, profile.image); err != nil {
 		return err
 	}
 	// Remove on cancellation too, since test does not receive ctx.
 	stop := context.AfterFunc(ctx, func() { _ = remove() })
 	defer stop()
 
-	out, err := docker(ctx, "port", name, "4566/tcp")
+	out, err := docker(ctx, "port", name, profile.port+"/tcp")
 	if err != nil {
 		return err
 	}
