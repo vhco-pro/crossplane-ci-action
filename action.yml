@@ -1,0 +1,89 @@
+name: Crossplane CI
+description: Validate, render and test a Crossplane source, then produce a release-ready bundle
+
+inputs:
+  source:
+    description: Path to the chart or package source, relative to the workspace
+    required: true
+  input-kind:
+    description: Source kind; auto detects it from the source contents
+    required: false
+    default: auto
+  suite:
+    description: Optional Python test suite directory, relative to the source
+    required: false
+    default: ''
+  emulator:
+    description: Optional emulator for a chart suite. Use floci for SQS.
+    required: false
+    default: ''
+
+outputs:
+  docs:
+    description: Path to the generated documentation
+    value: ${{ steps.ci.outputs.docs }}
+  bundle:
+    description: Path to the validated bundle
+    value: ${{ steps.ci.outputs.bundle }}
+  kind:
+    description: Resolved source kind
+    value: ${{ steps.ci.outputs.kind }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Set up Helm
+      uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: v4.3.3
+
+    - name: Set up Crossplane CLI
+      uses: crossplane-contrib/setup-crossplane-action@98ad41f49e3de6a92151af4986d247a8168a68f4 # v0.2.0
+      with:
+        version: v2.5.0
+        checksum: 065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e
+        cache: 'false'
+
+    - name: Set up Python
+      if: ${{ inputs.suite != '' }}
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: '3.12'
+
+    - name: Build CLI
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: go build -buildvcs=false -mod=readonly -o "$RUNNER_TEMP/crossplane-ci" ./cmd/crossplane-ci
+
+    - name: Build installer
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: go build -buildvcs=false -mod=readonly -o "$RUNNER_TEMP/crossplane-install" ./cmd/install
+
+    - name: Install verified kubectl, crossplane-docs, Trivy and render engine
+      shell: bash
+      env:
+        TOOLS: ${{ runner.temp }}/crossplane-tools
+        INSTALL_ENGINE: 'true'
+        ENGINE_IMAGE: xpkg.crossplane.io/crossplane/crossplane@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957
+      run: |
+        "$RUNNER_TEMP/crossplane-install"
+        echo "$TOOLS" >> "$GITHUB_PATH"
+
+    - name: Run CI
+      id: ci
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        INPUT_KIND: ${{ inputs.input-kind }}
+        SUITE: ${{ inputs.suite }}
+        EMULATOR: ${{ inputs.emulator }}
+        TOOLS: ${{ runner.temp }}/crossplane-tools
+        CROSSPLANE_BINARY: ${{ runner.temp }}/crossplane-tools/engine
+      run: '"$RUNNER_TEMP/crossplane-ci"'
