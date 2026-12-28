@@ -72,6 +72,7 @@ runs:
         TOOLS: ${{ runner.temp }}/crossplane-tools
         INSTALL_ENGINE: 'true'
         ENGINE_IMAGE: xpkg.crossplane.io/crossplane/crossplane@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957
+        ENGINE_SHA256: a06467e9a8ffcf4c3cf77e8ea01fa60f448a92bcc2a449667e321c7fca727468
       run: |
         "$RUNNER_TEMP/crossplane-install"
         echo "$TOOLS" >> "$GITHUB_PATH"

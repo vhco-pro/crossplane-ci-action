@@ -56,8 +56,16 @@ var (
 )
 
 type tool struct {
-	URL    string `yaml:"url"`
-	SHA256 string `yaml:"sha256"`
+	URL          string `yaml:"url"`
+	SHA256       string `yaml:"sha256"`
+	BinarySHA256 string `yaml:"binary_sha256"`
+}
+
+func (t tool) executableDigest() string {
+	if isTarGz(t.URL) {
+		return t.BinarySHA256
+	}
+	return t.SHA256
 }
 
 type dockerFunc func(ctx context.Context, args ...string) error
@@ -136,6 +144,9 @@ func validateTool(name string, t tool) error {
 	if !sha256Pattern.MatchString(t.SHA256) {
 		return fmt.Errorf("sha256 must be 64 lowercase hex characters, got %q", t.SHA256)
 	}
+	if isTarGz(t.URL) && !sha256Pattern.MatchString(t.BinarySHA256) {
+		return errors.New("archive requires binary_sha256 for its extracted executable")
+	}
 	u, err := url.Parse(t.URL)
 	if err != nil {
 		return fmt.Errorf("invalid url: %w", err)
@@ -164,17 +175,92 @@ func installAll(ctx context.Context, dir string, tools map[string]tool, image st
 	names := slices.Sorted(maps.Keys(tools))
 	client := newClient()
 	for _, name := range names {
-		if err := installTool(ctx, client, stage, name, tools[name]); err != nil {
+		t := tools[name]
+		dest := filepath.Join(stage, name)
+		reused, err := reuseExecutable(name, dest, t.executableDigest())
+		if err != nil {
 			return fmt.Errorf("tool %q: %w", name, err)
+		}
+		if reused {
+			continue
+		}
+		if err := installTool(ctx, client, stage, name, t); err != nil {
+			return fmt.Errorf("tool %q: %w", name, err)
+		}
+		if err := verifyExecutable(dest, t.executableDigest()); err != nil {
+			return err
 		}
 	}
 	if image != "" {
-		if err := copyEngine(ctx, runDocker, image, filepath.Join(stage, engineName)); err != nil {
+		dest := filepath.Join(stage, engineName)
+		sha := os.Getenv("ENGINE_SHA256")
+		if !sha256Pattern.MatchString(sha) {
+			return errors.New("ENGINE_SHA256 must identify the render engine binary")
+		}
+		engine := os.Getenv("CROSSPLANE_ENGINE")
+		if engine == "" {
+			engine = "crossplane-engine"
+		}
+		reused, err := reuseExecutable(engine, dest, sha)
+		if err != nil {
 			return fmt.Errorf("engine: %w", err)
+		}
+		if !reused {
+			if err := copyEngine(ctx, runDocker, image, dest); err != nil {
+				return fmt.Errorf("engine: %w", err)
+			}
+			if err := verifyExecutable(dest, sha); err != nil {
+				return err
+			}
 		}
 		names = append(names, engineName)
 	}
 	return publish(stage, dir, names)
+}
+
+// Stage a copy so a later PATH change cannot swap out the verified executable.
+func reuseExecutable(name, dest, expected string) (bool, error) {
+	if os.Getenv("RUNNER_ENVIRONMENT") != "self-hosted" || name == "" {
+		return false, nil
+	}
+	path, err := exec.LookPath(name)
+	if err != nil || !filepath.IsAbs(path) {
+		return false, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFileSize {
+		return false, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false, nil
+	}
+	sum, _, err := save(dest, file)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return false, err
+	}
+	if sum != expected {
+		fmt.Printf("Ignoring %s with a different checksum\n", filepath.Base(dest))
+		return false, os.Remove(dest)
+	}
+	fmt.Printf("Reusing verified %s\n", filepath.Base(dest))
+	return true, os.Chmod(dest, 0o755)
+}
+
+func verifyExecutable(path, expected string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != expected {
+		return fmt.Errorf("%s executable checksum mismatch", filepath.Base(path))
+	}
+	return nil
 }
 
 func publish(stage, dir string, names []string) error {

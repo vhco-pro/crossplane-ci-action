@@ -1,9 +1,11 @@
 crossplane-docs:
   url: https://github.com/michielvha/crossplane-docs/releases/download/v0.2.26/crossplane-docs_0.2.26_linux_amd64.tar.gz
   sha256: 1d8518afb1ce91c4e2ceac187853207bc3a4037071ab2a94178d4ce045d17593
+  binary_sha256: 209078ceb2f2f4ff20d2082e44d03695ecbaf686ffaecc51ca7c8e75a1ac873b
 trivy:
   url: https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
   sha256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+  binary_sha256: 6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85cc77345909f3
 kubectl:
   url: https://dl.k8s.io/release/v1.35.10/bin/linux/amd64/kubectl
   sha256: c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327

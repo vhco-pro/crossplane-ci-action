@@ -2,6 +2,12 @@
 
 Validate a Helm chart, a Kustomize overlay or a directory of Crossplane YAML with one [composite action](action.yml). The action produces a checked `install.yaml` and documentation in one bundle.
 
+## Architecture
+
+![The CI action reads the source, checks the rendered resources, then puts the manifests and documentation in one bundle.](docs/architecture/architecture.svg)
+
+[Editable draw.io diagram](docs/architecture/architecture.drawio) · [Source references](docs/architecture/brief.md)
+
 ## Inputs
 
 - `source` selects a directory relative to the checkout. The default `input-kind` is `auto`. Set it to `helm`, `kustomize` or `manifests` to choose explicitly.
@@ -15,6 +21,14 @@ The [runner](internal/ci/ci.go) validates the rendered stream and example reques
 On success, `kind` identifies the source type, `docs` points to the generated pages, and `bundle` contains both the deployment stream and those pages. Use a Linux x64 runner with Docker for rendering. The action [installs its tools](cmd/install/tools.yaml) with pinned checksums.
 
 See the [shared workflow](https://github.com/vhco-pro/crossplane-release-workflow/tree/feat/crossplane-toolkit) for the consumer example.
+
+## Runner setup
+
+The action builds two Go executables. [The runner](cmd/crossplane-ci/main.go) reads action inputs from the environment. [The installer](cmd/install/main.go) prepares the pinned tools. Both have a single operation, so the standard library handles the entry points.
+
+On self-hosted Linux x64 runners, put `kubectl`, `crossplane-docs` and `trivy` on PATH. Put the render engine on PATH as `crossplane-engine` or set `CROSSPLANE_ENGINE` to its absolute path. The installer copies an executable into the job directory and reuses it only when its SHA-256 matches the pin. A missing or mismatched executable triggers the normal verified download or engine extraction. GitHub-hosted runners use the pinned setup path. Helm, the Crossplane CLI and Go use their own setup actions.
+
+[Build and setup measurements](docs/runner-performance.md)
 
 ## Local verification
 

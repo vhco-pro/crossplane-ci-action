@@ -81,6 +81,60 @@ func TestParseTools(t *testing.T) {
 	}
 }
 
+func TestReusePinnedExecutables(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("RUNNER_ENVIRONMENT", "self-hosted")
+	t.Setenv("CROSSPLANE_ENGINE", filepath.Join(bin, "crossplane-engine"))
+	for _, name := range []string{"trivy", "crossplane-engine"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("verified"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte("verified")))
+	t.Setenv("ENGINE_SHA256", sum)
+	tools := map[string]tool{
+		"trivy": {URL: "https://example.invalid/trivy.tar.gz", SHA256: strings.Repeat("a", 64), BinarySHA256: sum},
+	}
+	dir := t.TempDir()
+	if err := installAll(t.Context(), dir, tools, "pinned-engine"); err != nil {
+		t.Fatal(err)
+	}
+	wantExecutable(t, filepath.Join(dir, "trivy"), "verified")
+	wantExecutable(t, filepath.Join(dir, "engine"), "verified")
+}
+
+func TestReuseRejectsMismatchedBinary(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("RUNNER_ENVIRONMENT", "self-hosted")
+	if err := os.WriteFile(filepath.Join(bin, "kubectl"), []byte("wrong"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "kubectl")
+	reused, err := reuseExecutable("kubectl", dest, strings.Repeat("a", 64))
+	if err != nil || reused {
+		t.Fatalf("mismatch should fall back to download, got %v, %v", reused, err)
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("mismatched executable was staged")
+	}
+}
+
+func TestReuseIsLimitedToSelfHostedRunners(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("RUNNER_ENVIRONMENT", "github-hosted")
+	if err := os.WriteFile(filepath.Join(bin, "kubectl"), []byte("verified"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte("verified")))
+	reused, err := reuseExecutable("kubectl", filepath.Join(t.TempDir(), "kubectl"), sum)
+	if err != nil || reused {
+		t.Fatalf("hosted runners must use the pinned download, got %v, %v", reused, err)
+	}
+}
+
 func TestEngineImage(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	tests := map[string]struct{ enabled, image, want string }{
